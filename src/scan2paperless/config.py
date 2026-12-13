@@ -22,6 +22,7 @@ class Config:
     color: str = "Color"
     page_height_mm: float = 876.0  # the iX500's maximum; with ald, long receipts fit
     poll_interval: float = 1.0
+    double_feed: bool = True  # stop on overlapping sheets (ultrasonic)
     # [pages]
     blank_threshold: float = 0.0005  # share of dark pixels below which a side is blank
     # [paperless]
@@ -77,6 +78,7 @@ def load(path: Path | None = None) -> Config:
             color=sc.get("color", d.color).strip(),
             page_height_mm=float(sc.get("page_height_mm", d.page_height_mm)),
             poll_interval=float(sc.get("poll_interval", d.poll_interval)),
+            double_feed=_bool(sc.get("double_feed"), d.double_feed),
             blank_threshold=float(pg.get("blank_threshold", d.blank_threshold)),
             consume=Path(pl.get("consume", str(d.consume))),
             receipts_dir=pl.get("receipts_dir", d.receipts_dir).strip(),

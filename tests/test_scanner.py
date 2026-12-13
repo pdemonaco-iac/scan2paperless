@@ -50,10 +50,12 @@ class BatchTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def fake(self, count, code=0, stderr=""):
+    def fake(self, count, code=0, stderr="", partial=False):
         def run(cmd, **kwargs):
             for i in range(1, count + 1):
                 (self.work / f"page-{i:04d}.jpg").write_bytes(b"x")
+            if partial:  # the page scanimage was writing when it stopped
+                (self.work / f"page-{count + 1:04d}.jpg.part").write_bytes(b"x")
             return subprocess.CompletedProcess(cmd, code, "", stderr)
 
         return run
@@ -67,6 +69,15 @@ class BatchTest(unittest.TestCase):
             "--format=png", scanner.scan_command(DEVICE, Config(color="Lineart"), self.work)
         )
 
+    def test_double_feed_check(self):
+        cmd = scanner.scan_command(DEVICE, Config(), self.work)
+        # --df-thickness is inactive until --df-action is set
+        self.assertLess(cmd.index("--df-action"), cmd.index("--df-thickness=yes"))
+        self.assertEqual(cmd[cmd.index("--df-action") + 1], "Stop")
+        self.assertNotIn("--df-length=yes", cmd)
+        off = scanner.scan_command(DEVICE, Config(double_feed=False), self.work)
+        self.assertFalse([a for a in off if a.startswith("--df-")])
+
     def test_pages_in_order(self):
         pages = scanner.scan_batch(DEVICE, Config(), self.work, run=self.fake(4))
         self.assertEqual([p.name for p in pages], [f"page-000{i}.jpg" for i in range(1, 5)])
@@ -77,13 +88,29 @@ class BatchTest(unittest.TestCase):
                 DEVICE, Config(), self.work, run=self.fake(0, scanner.SANE_STATUS_NO_DOCS)
             )
 
-    def test_jam_delivers_nothing(self):
-        with self.assertRaisesRegex(scanner.ScannerError, "jammed"):
+    def test_stop_keeps_complete_sheets(self):
+        stderr = (
+            "Scanning page 5\n"
+            "scanimage: sane_start: Document feeder jammed\n"
+            "Batch terminated, 5 pages scanned\n"
+        )
+        with self.assertRaises(scanner.ScanStopped) as caught:
+            scanner.scan_batch(
+                DEVICE, Config(), self.work, run=self.fake(5, 6, stderr, partial=True)
+            )
+        err = caught.exception
+        self.assertEqual(str(err), "scanimage: sane_start: Document feeder jammed")
+        # sheet 3's front has no back, and the .part page never finished
+        self.assertEqual([p.name for p in err.pages], [f"page-000{i}.jpg" for i in range(1, 5)])
+        self.assertIn("Batch terminated", err.detail)
+
+    def test_stop_reason_without_an_error_line(self):
+        with self.assertRaisesRegex(scanner.ScanStopped, "Batch terminated, 6 pages"):
             scanner.scan_batch(
                 DEVICE,
                 Config(),
                 self.work,
-                run=self.fake(2, 9, "scanimage: sane_read: Document feeder jammed"),
+                run=self.fake(6, 6, "Batch terminated, 6 pages scanned"),
             )
 
     def test_odd_side_count(self):

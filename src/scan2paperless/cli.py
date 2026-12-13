@@ -45,7 +45,24 @@ def run_scan(cfg: Config, device: str, mode: str, dry_run: bool = False) -> int:
 
     with tempfile.TemporaryDirectory(dir=root, prefix="scan-") as tmp:
         log.info("scanning in %s mode", mode)
-        scanned = scanner.scan_batch(device, cfg, Path(tmp))
+        try:
+            scanned = scanner.scan_batch(device, cfg, Path(tmp))
+        except scanner.ScanStopped as err:
+            for line in err.detail.splitlines():
+                log.warning("scanimage: %s", line)
+            # Receipts are one per sheet, so the finished ones stand alone; a
+            # document missing its later pages would be filed incomplete.
+            if mode != "receipts" or not err.pages:
+                raise
+            sheets = len(err.pages) // 2
+            log.error(
+                "scan stopped after %d complete sheet(s): %s. Delivering those; "
+                "rescan from sheet %d",
+                sheets,
+                err,
+                sheets + 1,
+            )
+            scanned = err.pages
         all_sides = pages.sides(scanned)
         for s in all_sides:
             log.info(
