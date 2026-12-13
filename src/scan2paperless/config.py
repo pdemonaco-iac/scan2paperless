@@ -25,10 +25,13 @@ class Config:
     double_feed: bool = True  # stop on overlapping sheets (ultrasonic)
     # [pages]
     blank_threshold: float = 0.0005  # share of dark pixels below which a side is blank
+    suspect_ink: float = 0.002  # a receipt fainter than this goes to check_dir
+    suspect_length_mm: float = 40.0  # so does one shorter than this
     # [paperless]
     consume: Path = Path("/mnt/paperless/consume")
     receipts_dir: str = "receipts"
     documents_dir: str = ""  # the consume folder itself: paperless's inbox
+    check_dir: str = "check"  # under receipts_dir: suspect receipts, tagged for review
     require_mount: bool = True
     file_mode: int = 0o640
     # [state]
@@ -80,9 +83,12 @@ def load(path: Path | None = None) -> Config:
             poll_interval=float(sc.get("poll_interval", d.poll_interval)),
             double_feed=_bool(sc.get("double_feed"), d.double_feed),
             blank_threshold=float(pg.get("blank_threshold", d.blank_threshold)),
+            suspect_ink=float(pg.get("suspect_ink", d.suspect_ink)),
+            suspect_length_mm=float(pg.get("suspect_length_mm", d.suspect_length_mm)),
             consume=Path(pl.get("consume", str(d.consume))),
             receipts_dir=pl.get("receipts_dir", d.receipts_dir).strip(),
             documents_dir=pl.get("documents_dir", d.documents_dir).strip(),
+            check_dir=pl.get("check_dir", d.check_dir).strip(),
             require_mount=_bool(pl.get("require_mount"), d.require_mount),
             file_mode=int(pl.get("file_mode", oct(d.file_mode)), 8),
             mode_file=Path(st.get("mode_file", str(d.mode_file))),
@@ -114,9 +120,11 @@ def _validate(cfg: Config, path: Path) -> None:
         raise ConfigError(f"{path}: default_mode must be one of {', '.join(MODES)}")
     if not 0 < cfg.blank_threshold < 1:
         raise ConfigError(f"{path}: blank_threshold must be between 0 and 1")
+    if not 0 <= cfg.suspect_ink < 1 or cfg.suspect_length_mm < 0:
+        raise ConfigError(f"{path}: suspect_ink must be in [0, 1), suspect_length_mm >= 0")
     if cfg.poll_interval <= 0:
         raise ConfigError(f"{path}: poll_interval must be positive")
-    for name in ("receipts_dir", "documents_dir"):
+    for name in ("receipts_dir", "documents_dir", "check_dir"):
         sub = getattr(cfg, name)
         if sub and (Path(sub).is_absolute() or ".." in Path(sub).parts):
             raise ConfigError(f"{path}: {name} must be relative to consume")

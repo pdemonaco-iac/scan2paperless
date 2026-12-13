@@ -71,6 +71,15 @@ def file_names(count: int, now: float | None = None) -> list[str]:
     return [f"scan-{stamp}-{i:02d}.pdf" for i in range(1, count + 1)]
 
 
+def review_dir(path: Path) -> Path:
+    """Create the folder for suspect receipts on first use. Like the share,
+    2770: files inherit its group, and paperless removes them through it."""
+    if not path.is_dir():
+        path.mkdir(exist_ok=True)
+        os.chmod(path, 0o2770)  # not reduced by the umask
+    return path
+
+
 def write_atomic(dest: Path, name: str, data: bytes, mode: int) -> Path:
     """Write <name>.part, then rename: paperless ignores the .part extension."""
     final = dest / name

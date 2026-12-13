@@ -42,6 +42,8 @@ class ConfigTest(unittest.TestCase):
         for text in (
             "[scanner]\ncolor = Sepia\n",
             "[paperless]\nreceipts_dir = ../x\n",
+            "[paperless]\ncheck_dir = /x\n",
+            "[pages]\nsuspect_ink = -1\n",
             "[pages]\nblank_threshold = 2\n",
         ):
             with self.subTest(text=text), self.assertRaises(config.ConfigError):
@@ -67,6 +69,7 @@ class RunScanTest(unittest.TestCase):
             mode_file=root / "mode",
         )
         self.inks = []
+        self.sizes = {}  # page name -> pixels; default a 76 mm portrait receipt
         patches = [
             mock.patch.object(deliver, "check_work_root"),
             mock.patch.object(
@@ -75,6 +78,7 @@ class RunScanTest(unittest.TestCase):
                 lambda images, dpi: b"%PDF " + " ".join(p.name for p in images).encode(),
             ),
             mock.patch.object(cli.pages, "ink_share", lambda p: self.inks[int(p.stem[-4:]) - 1]),
+            mock.patch.object(cli.pages, "page_size", lambda p: self.sizes.get(p.name, (600, 900))),
         ]
         for p in patches:
             p.start()
@@ -135,6 +139,28 @@ class RunScanTest(unittest.TestCase):
         with self.assertLogs("scan2paperless", "WARNING"), self.assertRaises(scanner.ScanStopped):
             self.scan([0.1], "receipts", 6, "Batch terminated")
         self.assertEqual(list((self.cfg.consume / "receipts").iterdir()), [])
+
+    def test_suspect_receipts_go_to_review(self):
+        self.sizes = {"page-0003.jpg": (900, 600)}  # sheet 2 fed sideways
+        with self.assertLogs("scan2paperless", "WARNING") as logs:
+            count = self.scan([0.1, 0.0, 0.1, 0.0, 0.0006, 0.0], "receipts")  # sheet 3 a sliver
+        self.assertEqual(count, 3)
+        receipts = self.cfg.consume / "receipts"
+        check = receipts / "check"
+        self.assertEqual(len([p for p in receipts.iterdir() if p.is_file()]), 1)
+        self.assertEqual(
+            sorted(p.read_bytes() for p in check.iterdir()),
+            [b"%PDF page-0003.jpg", b"%PDF page-0005.jpg"],
+        )
+        self.assertEqual(check.stat().st_mode & 0o7777, 0o2770)
+        text = "\n".join(logs.output)
+        self.assertIn("sheet 2 looks like a bad scan: wider than tall", text)
+        self.assertIn("sheet 3 looks like a bad scan: faint", text)
+
+    def test_documents_are_not_checked(self):
+        self.sizes = {"page-0001.jpg": (900, 600)}
+        self.assertEqual(self.scan([0.1, 0.0], "documents"), 1)
+        self.assertFalse((self.cfg.consume / "receipts" / "check").exists())
 
     def test_mode_default_and_garbage(self):
         self.assertEqual(cli.read_mode(self.cfg), "receipts")
