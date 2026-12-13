@@ -7,7 +7,7 @@
 #   SupplementaryGroups=paperless
 [Unit]
 Description=Scan to paperless: watch the iX500's scan button
-Documentation=https://github.com/pdemonaco/scan2paperless
+Documentation=https://github.com/pdemonaco-iac/scan2paperless
 After=remote-fs.target
 
 [Service]
