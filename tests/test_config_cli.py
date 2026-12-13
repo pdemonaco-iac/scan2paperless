@@ -28,9 +28,11 @@ class ConfigTest(unittest.TestCase):
     def test_overrides(self):
         cfg = config.load(
             self.write(
+                "[scanner]\ndouble_feed = no\n"
                 "[paperless]\nconsume = /x\nfile_mode = 0644\n[state]\ndocuments_once = no\n"
             )
         )
+        self.assertFalse(cfg.double_feed)
         self.assertEqual(cfg.destination("receipts"), Path("/x/receipts"))
         self.assertEqual(cfg.destination("documents"), Path("/x"))
         self.assertEqual(cfg.file_mode, 0o644)
@@ -81,14 +83,14 @@ class RunScanTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def scan(self, inks, mode):
+    def scan(self, inks, mode, code=0, stderr=""):
         self.inks = inks
 
         def run(cmd, **kwargs):
             work = Path(cmd[-1].split("=", 1)[1]).parent
             for i in range(1, len(inks) + 1):
                 (work / f"page-{i:04d}.jpg").write_bytes(b"x")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, code, "", stderr)
 
         with mock.patch.object(scanner.subprocess, "run", run):  # never the real scanimage
             return cli.run_scan(self.cfg, "fujitsu:x", mode)
@@ -107,6 +109,32 @@ class RunScanTest(unittest.TestCase):
         self.assertEqual(self.scan([0.1, 0.0, 0.1, 0.0], "documents"), 1)
         self.assertEqual(len([p for p in self.cfg.consume.iterdir() if p.is_file()]), 1)
         self.assertEqual(cli.read_mode(self.cfg), "receipts")
+
+    def test_stop_delivers_complete_sheets(self):
+        # double feed on sheet 3: its front finished, its back didn't
+        stderr = (
+            "scanimage: sane_start: Document feeder jammed\nBatch terminated, 5 pages scanned\n"
+        )
+        with self.assertLogs("scan2paperless", "WARNING") as logs:
+            count = self.scan([0.1, 0.0, 0.1, 0.1, 0.1], "receipts", 6, stderr)
+        self.assertEqual(count, 2)
+        self.assertEqual(len(list((self.cfg.consume / "receipts").iterdir())), 2)
+        text = "\n".join(logs.output)
+        self.assertIn("scanimage: Batch terminated, 5 pages scanned", text)  # full output
+        self.assertIn("after 2 complete sheet(s)", text)
+        self.assertIn("rescan from sheet 3", text)
+
+    def test_stop_in_documents_mode_delivers_nothing(self):
+        cli.write_mode(self.cfg, "documents")
+        with self.assertLogs("scan2paperless", "WARNING"), self.assertRaises(scanner.ScanStopped):
+            self.scan([0.1, 0.0, 0.1, 0.1, 0.1], "documents", 6, "Batch terminated")
+        self.assertEqual([p for p in self.cfg.consume.iterdir() if p.is_file()], [])
+        self.assertEqual(cli.read_mode(self.cfg), "documents")  # kept for the retry
+
+    def test_stop_on_the_first_sheet_delivers_nothing(self):
+        with self.assertLogs("scan2paperless", "WARNING"), self.assertRaises(scanner.ScanStopped):
+            self.scan([0.1], "receipts", 6, "Batch terminated")
+        self.assertEqual(list((self.cfg.consume / "receipts").iterdir()), [])
 
     def test_mode_default_and_garbage(self):
         self.assertEqual(cli.read_mode(self.cfg), "receipts")

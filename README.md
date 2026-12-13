@@ -15,7 +15,8 @@ Press the scan button on a Fujitsu ScanSnap iX500 and the stack arrives in
    it. Holding the button doesn't repeat it.
 3. On a press with paper in the feeder, it scans the whole stack on both sides
    (SANE `fujitsu` backend: automatic page length, crop, deskew) into a work
-   directory in RAM.
+   directory in RAM. The ultrasonic double-feed sensor stops the scan when two
+   sheets overlap, instead of scanning them as one long page.
 4. Sides with almost no ink are dropped as blank, then the pages are grouped:
    - **receipts** mode (default): one PDF per sheet, into `consume/receipts/`
      (paperless tags them `receipts`);
@@ -25,9 +26,20 @@ Press the scan button on a Fujitsu ScanSnap iX500 and the stack arrives in
    reads a partial file. paperless does the OCR.
 6. The watcher exits when the scanner goes away.
 
-Nothing is delivered unless the consume folder is a mounted share, and a scan
-that fails part way delivers nothing: rescan the stack. Scanned images never
-touch disk: the work directory must be tmpfs, and the service may not swap.
+Nothing is delivered unless the consume folder is a mounted share. Scanned
+images never touch disk: the work directory must be tmpfs, and the service may
+not swap.
+
+When a scan stops part way (a jam or a double feed), the journal shows
+scanimage's full output. In receipts mode the complete sheets before the stop
+are delivered, and the log names the sheet to rescan from. In documents mode
+nothing is delivered and the mode stays, so rescan the whole stack.
+
+### Feeding
+
+Receipts of mixed widths and lengths feed unevenly and tend to clump. Small
+stacks of similar receipts work; otherwise feed one receipt per press. Each
+press scans whatever is in the feeder, so that needs no special mode.
 
 ## Requirements
 
@@ -82,6 +94,7 @@ lists them all with their defaults. The ones most likely to change:
 | `[paperless] receipts_dir` | `receipts` | Subfolder for receipts mode; it becomes a tag |
 | `[pages] blank_threshold` | `0.0005` | Share of dark pixels below which a side is blank |
 | `[scanner] color` | `Color` | `Color`, `Gray` or `Lineart` |
+| `[scanner] double_feed` | `yes` | Stop on overlapping sheets (ultrasonic sensor) |
 
 ### Tuning blank detection
 

@@ -21,6 +21,18 @@ class NoScanner(ScannerError):
     """The device is missing, or can't be opened."""
 
 
+class ScanStopped(ScannerError):
+    """scanimage stopped partway, after a jam or a double feed.
+
+    `pages` holds both sides of every sheet that finished, in feed order;
+    `detail` is scanimage's whole error output."""
+
+    def __init__(self, reason: str, pages: list[Path], detail: str):
+        super().__init__(reason)
+        self.pages = pages
+        self.detail = detail
+
+
 def find_device(run: Runner | None = None) -> str:
     """Name of the first fujitsu device, such as 'fujitsu:ScanSnap iX500:1738633'."""
     proc = (run or subprocess.run)(
@@ -70,6 +82,12 @@ def scan_command(device: str, cfg: Config, work: Path) -> list[str]:
         "--ald=yes",  # automatic length detection: long receipts, short slips
         "--swcrop=yes",
         "--swdeskew=yes",
+        *(
+            # Ultrasonic double-feed check: overlapping receipts stop the scan
+            # instead of coming out as one long page. Not by length: receipts
+            # differ in length anyway. --df-action must come first.
+            ["--df-action", "Stop", "--df-thickness=yes"] if cfg.double_feed else []
+        ),
         f"--format={fmt}",
         f"--batch={work}/page-%04d.{ext}",
     ]
@@ -81,11 +99,16 @@ def scan_batch(device: str, cfg: Config, work: Path, run: Runner | None = None) 
     proc = (run or subprocess.run)(
         scan_command(device, cfg, work), capture_output=True, text=True, timeout=1800
     )
-    pages = sorted(work.glob("page-*"))
+    # scanimage writes each page as <name>.part and renames it when complete
+    pages = sorted(p for p in work.glob("page-*") if p.suffix != ".part")
     if proc.returncode == SANE_STATUS_NO_DOCS and not pages:
         raise ScannerError("the feeder is empty")
     if proc.returncode != 0:
-        raise ScannerError(_last_line(proc.stderr) or f"scanimage failed ({proc.returncode})")
+        raise ScanStopped(
+            _reason(proc.stderr) or f"scanimage failed ({proc.returncode})",
+            pages[: len(pages) // 2 * 2],  # a front without its back is no sheet
+            proc.stderr.strip(),
+        )
     if not pages:
         raise ScannerError("scanimage returned no pages")
     if len(pages) % 2:
@@ -96,3 +119,10 @@ def scan_batch(device: str, cfg: Config, work: Path, run: Runner | None = None) 
 def _last_line(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return lines[-1] if lines else ""
+
+
+def _reason(text: str) -> str:
+    """The error in scanimage's batch output, not its progress lines."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    errors = [line for line in lines if line.startswith("scanimage:")]
+    return errors[-1] if errors else (lines[-1] if lines else "")
