@@ -73,6 +73,17 @@ def run_scan(cfg: Config, device: str, mode: str, dry_run: bool = False) -> int:
                 " (blank)" if s.blank(cfg.blank_threshold) else "",
             )
         docs = pages.documents(all_sides, mode, cfg.blank_threshold)
+        # A receipt that came out as a sliver or sideways is still delivered,
+        # into check_dir: paperless tags it for review.
+        checks = [
+            pages.suspect(doc, cfg.resolution, cfg.suspect_ink, cfg.suspect_length_mm)
+            if mode == "receipts"
+            else ""
+            for doc in docs
+        ]
+        for doc, why in zip(docs, checks, strict=True):
+            if why:
+                log.warning("sheet %d looks like a bad scan: %s", doc[0].sheet, why)
         if dry_run:
             log.info("dry run: %d document(s) to %s, nothing delivered", len(docs), dest)
             return len(docs)
@@ -81,9 +92,10 @@ def run_scan(cfg: Config, device: str, mode: str, dry_run: bool = False) -> int:
             return 0
         pdfs = [deliver.build_pdf([s.path for s in doc], cfg.resolution) for doc in docs]
 
-    for name, data in zip(deliver.file_names(len(pdfs)), pdfs, strict=True):
-        path = deliver.write_atomic(dest, name, data, cfg.file_mode)
-        log.info("delivered %s", path)
+    for name, data, why in zip(deliver.file_names(len(pdfs)), pdfs, checks, strict=True):
+        target = deliver.review_dir(dest / cfg.check_dir) if why and cfg.check_dir else dest
+        path = deliver.write_atomic(target, name, data, cfg.file_mode)
+        log.info("delivered %s%s", path, " for review" if why else "")
     if mode == "documents" and cfg.documents_once and cfg.default_mode != "documents":
         write_mode(cfg, cfg.default_mode)
         log.info("mode reset to %s", cfg.default_mode)

@@ -38,10 +38,10 @@ class InkTest(unittest.TestCase):
         self.assertLess(pages.ink_share(self.dir / "e.png"), 0.002)
 
 
-def fake_sides(inks):
+def fake_sides(inks, size=(600, 900)):
     paths = [Path(f"page-{i:04d}.jpg") for i in range(1, len(inks) + 1)]
     measured = dict(zip(paths, inks, strict=True))
-    return pages.sides(paths, measure=measured.__getitem__)
+    return pages.sides(paths, measure=measured.__getitem__, size=lambda p: size)
 
 
 class GroupTest(unittest.TestCase):
@@ -71,6 +71,38 @@ class GroupTest(unittest.TestCase):
     def test_all_blank(self):
         self.assertEqual(pages.documents(fake_sides([0.0, 0.0]), "receipts", self.T), [])
         self.assertEqual(pages.documents(fake_sides([0.0, 0.0]), "documents", self.T), [])
+
+
+class SuspectTest(unittest.TestCase):
+    """At 300 dpi, 900 px is 76 mm; 400 px is 34 mm."""
+
+    def check(self, inks, size, min_ink=0.002, min_mm=40):
+        doc = fake_sides(inks, size)
+        return pages.suspect(doc, 300, min_ink, min_mm)
+
+    def test_normal_receipt(self):
+        self.assertEqual(self.check([0.05, 0.0], (600, 900)), "")
+
+    def test_faint(self):
+        # the sliver from the first real run measured 0.0006
+        self.assertIn("faint", self.check([0.0006], (600, 900)))
+
+    def test_ink_on_the_back_counts(self):
+        self.assertEqual(self.check([0.001, 0.03], (600, 900)), "")
+
+    def test_sideways(self):
+        self.assertIn("wider than tall", self.check([0.05], (900, 600)))
+
+    def test_short(self):
+        self.assertIn("short (34 mm)", self.check([0.05], (300, 400)))
+
+    def test_checks_turn_off(self):
+        self.assertEqual(self.check([0.0006], (300, 400), min_ink=0, min_mm=0), "")
+
+    def test_image_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = image(Path(tmp) / "s.jpg", size=(320, 1200))
+            self.assertEqual(pages.page_size(path), (320, 1200))
 
 
 if __name__ == "__main__":

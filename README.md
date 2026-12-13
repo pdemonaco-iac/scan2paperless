@@ -22,6 +22,10 @@ Press the scan button on a Fujitsu ScanSnap iX500 and the stack arrives in
      (paperless tags them `receipts`);
    - **documents** mode: one PDF for the whole stack, into `consume/`. By
      default it lasts one stack, then the mode returns to receipts.
+
+   A receipt that looks like a bad scan goes to `consume/receipts/check/`
+   instead, so paperless tags it `check` for review: one that's faint (a
+   sliver of paper), wider than tall (fed sideways) or under 40 mm long.
 5. Each PDF is written as `<name>.pdf.part` and renamed, so paperless never
    reads a partial file. paperless does the OCR.
 6. The watcher exits when the scanner goes away.
@@ -93,6 +97,9 @@ lists them all with their defaults. The ones most likely to change:
 | `[paperless] consume` | `/mnt/paperless/consume` | paperless's consume folder |
 | `[paperless] receipts_dir` | `receipts` | Subfolder for receipts mode; it becomes a tag |
 | `[pages] blank_threshold` | `0.0005` | Share of dark pixels below which a side is blank |
+| `[pages] suspect_ink` | `0.002` | A receipt fainter than this goes to `check_dir` |
+| `[pages] suspect_length_mm` | `40` | So does one shorter than this |
+| `[paperless] check_dir` | `check` | Folder under `receipts_dir` for suspect receipts; empty: only log them |
 | `[scanner] color` | `Color` | `Color`, `Gray` or `Lineart` |
 | `[scanner] double_feed` | `yes` | Stop on overlapping sheets (ultrasonic sensor) |
 
