@@ -79,11 +79,22 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      # This repository uses the sha256 object format, which git-cliff's
+      # libgit2 cannot open. Give it a sha1 copy of the history instead: the
+      # changelog shows no commit ids, so the rewritten hashes don't matter.
+      - name: Make a sha1 copy for git-cliff
+        run: |
+          CLIFF_REPO="${RUNNER_TEMP}/cliff-repo"
+          git init -q -b "${TARGET_BRANCH}" --object-format=sha1 "${CLIFF_REPO}"
+          git fast-export --all --signed-tags=strip --signed-commits=strip \
+            | git -C "${CLIFF_REPO}" fast-import --quiet
+          echo "CLIFF_REPO=${CLIFF_REPO}" >> "${GITHUB_ENV}"
+
       - name: Generate changelog
         uses: orhun/git-cliff-action@v4
         with:
           config: cliff.toml
-          args: --verbose --tag ${{ env.RELEASE_TAG }}
+          args: --verbose --repository ${{ env.CLIFF_REPO }} --tag ${{ env.RELEASE_TAG }}
         env:
           OUTPUT: CHANGELOG.md
           GITHUB_REPO: ${{ github.repository }}
