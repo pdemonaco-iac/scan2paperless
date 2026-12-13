@@ -86,3 +86,7 @@ document per sheet; documents mode one document per stack.
   regenerates `CHANGELOG.md` with git-cliff (`cliff.toml`),
   `.github/workflows/75_release_generate_tag_changelog.yml`.
 - The overlay ebuild fetches the tag's GitHub archive.
+- The repository uses the sha256 object format. libgit2-based tools such as
+  git-cliff can't open it: run them on a sha1 copy made with
+  `git fast-export --all | git fast-import` (see the release workflow).
+  Locally: `git-cliff --repository <sha1-copy> --tag X.Y.Z`.
