@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0] - 2026-12-13
+
+
+### Feature
+
+- Stop on double feeds and keep the sheets scanned before a stop
+
+
+### Other
+
+- Merge pull request #3 from pdemonaco-iac/feat/double-feed
+
+feat: stop on double feeds and keep the sheets scanned before a stop
+
+
 ## [0.1.0] - 2026-12-13
 
 
