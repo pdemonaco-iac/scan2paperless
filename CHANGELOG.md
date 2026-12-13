@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0] - 2026-12-13
+
+
+### Feature
+
+- Send receipts that look like bad scans to a review folder
+
+
+### Other
+
+- Merge pull request #4 from pdemonaco-iac/feat/suspect-receipts
+
+feat: send receipts that look like bad scans to a review folder
+
+
 ## [0.2.0] - 2026-12-13
 
 
