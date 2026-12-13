@@ -1,1 +1,39 @@
 # Changelog
+
+## [0.1.0] - 2026-12-13
+
+
+### Bugfix
+
+- *(release)* Run git-cliff on a sha1 copy of the history
+
+
+### Chore
+
+- *(init)* Placeholder commit
+
+- Add the Apache-2.0 license text
+
+
+### Documentation
+
+- *(contrib)* Point the unit's Documentation at pdemonaco-iac
+
+
+### Feature
+
+- Scan the iX500 feeder into paperless-ngx's consume folder
+
+
+### Other
+
+- Merge pull request #1 from pdemonaco-iac/initial
+
+feat: scan the iX500 feeder into paperless-ngx's consume folder
+
+- Merge pull request #2 from pdemonaco-iac/fix/release-sha256
+
+fix(release): run git-cliff on a sha1 copy of the history
+
+
+
