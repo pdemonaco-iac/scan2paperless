@@ -1,0 +1,44 @@
+# Started by contrib/70-scan2paperless.rules when the iX500 appears; the
+# watcher exits once the scanner is gone (switched off or unplugged).
+#
+# Writing to the consume folder usually needs the share's group: add it in a
+# drop-in, for example /etc/systemd/system/scan2paperless.service.d/group.conf:
+#   [Service]
+#   SupplementaryGroups=paperless
+[Unit]
+Description=Scan to paperless: watch the iX500's scan button
+Documentation=https://github.com/pdemonaco/scan2paperless
+After=remote-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/scan2paperless watch
+User=scan2paperless
+Group=scan2paperless
+SupplementaryGroups=scanner
+Restart=on-failure
+RestartSec=10
+
+# Scanned pages stay in RAM: the work directory is tmpfs and the service may
+# not swap. Only finished PDFs leave it.
+RuntimeDirectory=scan2paperless
+RuntimeDirectoryMode=0700
+MemorySwapMax=0
+# The mode file; members of group scan2paperless may switch it.
+StateDirectory=scan2paperless
+StateDirectoryMode=2775
+UMask=0002
+
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+LockPersonality=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target

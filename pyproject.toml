@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scan2paperless"
+version = "0.1.0"
+description = "Scan button on a Fujitsu ScanSnap iX500 to a paperless-ngx consume folder"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["img2pdf", "Pillow"]
+
+[project.scripts]
+scan2paperless = "scan2paperless.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]

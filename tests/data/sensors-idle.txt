@@ -1,0 +1,8 @@
+  Sensors:
+    --top-edge[=(yes|no)] [no] [hardware]
+    --page-loaded[=(yes|no)] [no] [hardware]
+    --cover-open[=(yes|no)] [no] [hardware]
+    --email[=(yes|no)] [no] [hardware]
+    --scan[=(yes|no)] [no] [hardware]
+    --function <int> [1] [hardware]
+    --double-feed[=(yes|no)] [no] [hardware]
