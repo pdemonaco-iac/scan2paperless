@@ -1,0 +1,3 @@
+# Fujitsu ScanSnap iX500: usable by group scanner, and start the button
+# watcher whenever it appears.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04c5", ATTR{idProduct}=="132b", GROUP="scanner", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="scan2paperless.service"

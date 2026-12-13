@@ -1,0 +1,98 @@
+"""Everything that runs scanimage: device lookup, sensor polling, batch scans."""
+
+import re
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from scan2paperless.config import Config
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+SANE_STATUS_NO_DOCS = 7  # scanimage's exit status when the feeder is empty
+_BOOL_OPTION = re.compile(r"^\s*--([\w-]+)\[=\(yes\|no\)\]\s+\[(yes|no)\]")
+
+
+class ScannerError(Exception):
+    pass
+
+
+class NoScanner(ScannerError):
+    """The device is missing, or can't be opened."""
+
+
+def find_device(run: Runner | None = None) -> str:
+    """Name of the first fujitsu device, such as 'fujitsu:ScanSnap iX500:1738633'."""
+    proc = (run or subprocess.run)(
+        ["scanimage", "-f", "%d%n"], capture_output=True, text=True, timeout=60
+    )
+    for line in proc.stdout.splitlines():
+        if line.startswith("fujitsu:"):
+            return line.strip()
+    raise NoScanner("no fujitsu scanner found")
+
+
+def parse_sensors(text: str) -> dict[str, bool]:
+    """Yes/no options from `scanimage -A`, the button and paper sensors among them."""
+    found = {}
+    for line in text.splitlines():
+        m = _BOOL_OPTION.match(line)
+        if m:
+            found[m.group(1)] = m.group(2) == "yes"
+    return found
+
+
+def read_sensors(device: str, run: Runner | None = None) -> dict[str, bool]:
+    """Read the sensors once. Reading clears the scan button's press."""
+    proc = (run or subprocess.run)(
+        ["scanimage", "-d", device, "-A"], capture_output=True, text=True, timeout=30
+    )
+    sensors = parse_sensors(proc.stdout)
+    if proc.returncode != 0 or "scan" not in sensors:
+        raise NoScanner(_last_line(proc.stderr) or f"can't read {device}")
+    return sensors
+
+
+def scan_command(device: str, cfg: Config, work: Path) -> list[str]:
+    fmt, ext = ("png", "png") if cfg.color == "Lineart" else ("jpeg", "jpg")
+    return [
+        "scanimage",
+        "--device-name",
+        device,
+        "--source",
+        "ADF Duplex",
+        "--mode",
+        cfg.color,
+        "--resolution",
+        str(cfg.resolution),
+        "--page-height",
+        str(cfg.page_height_mm),
+        "--ald=yes",  # automatic length detection: long receipts, short slips
+        "--swcrop=yes",
+        "--swdeskew=yes",
+        f"--format={fmt}",
+        f"--batch={work}/page-%04d.{ext}",
+    ]
+
+
+def scan_batch(device: str, cfg: Config, work: Path, run: Runner | None = None) -> list[Path]:
+    """Scan everything in the feeder, both sides. Pages in feed order:
+    sheet 1 front, sheet 1 back, sheet 2 front, ..."""
+    proc = (run or subprocess.run)(
+        scan_command(device, cfg, work), capture_output=True, text=True, timeout=1800
+    )
+    pages = sorted(work.glob("page-*"))
+    if proc.returncode == SANE_STATUS_NO_DOCS and not pages:
+        raise ScannerError("the feeder is empty")
+    if proc.returncode != 0:
+        raise ScannerError(_last_line(proc.stderr) or f"scanimage failed ({proc.returncode})")
+    if not pages:
+        raise ScannerError("scanimage returned no pages")
+    if len(pages) % 2:
+        raise ScannerError(f"odd number of sides ({len(pages)}) from a duplex scan")
+    return pages
+
+
+def _last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else ""
