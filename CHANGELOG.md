@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.0] - 2026-12-14
+
+
+### Bugfix
+
+- *(service)* Count a stop or restart as success
+
+
+### Feature
+
+- Turn upside-down receipts upright before delivery
+
+
+### Other
+
+- Merge pull request #6 from pdemonaco-iac/feat/orientation
+
+feat: turn upside-down receipts upright before delivery
+
+
 ## [0.3.0] - 2026-12-13
 
 
