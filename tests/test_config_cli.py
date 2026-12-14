@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from scan2paperless import cli, config, deliver, scanner
+from scan2paperless import cli, config, deliver, orient, scanner
 
 
 class ConfigTest(unittest.TestCase):
@@ -24,6 +24,7 @@ class ConfigTest(unittest.TestCase):
     def test_example_config_is_all_defaults(self):
         example = Path(__file__).parent.parent / "contrib" / "scan2paperless.conf"
         self.assertEqual(config.load(example), config.Config())
+        self.assertTrue(config.Config().orientation)
 
     def test_overrides(self):
         cfg = config.load(
@@ -33,6 +34,7 @@ class ConfigTest(unittest.TestCase):
             )
         )
         self.assertFalse(cfg.double_feed)
+        self.assertFalse(cfg.deskew)
         self.assertEqual(cfg.destination("receipts"), Path("/x/receipts"))
         self.assertEqual(cfg.destination("documents"), Path("/x"))
         self.assertEqual(cfg.file_mode, 0o644)
@@ -45,6 +47,8 @@ class ConfigTest(unittest.TestCase):
             "[paperless]\ncheck_dir = /x\n",
             "[pages]\nsuspect_ink = -1\n",
             "[pages]\nblank_threshold = 2\n",
+            "[pages]\norientation_ratio = 0.5\n",
+            "[pages]\norientation = maybe\n",
         ):
             with self.subTest(text=text), self.assertRaises(config.ConfigError):
                 config.load(self.write(text))
@@ -52,6 +56,36 @@ class ConfigTest(unittest.TestCase):
     def test_work_root_from_systemd(self):
         with mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": "/run/scan2paperless:/run/x"}):
             self.assertEqual(config.Config().work_root(), Path("/run/scan2paperless"))
+
+
+class WatchTest(unittest.TestCase):
+    """cmd_watch with fake sensor reads; sleeping is skipped."""
+
+    def watch(self, reads):
+        results = iter(reads)
+
+        def read(device):
+            result = next(results)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        with (
+            mock.patch.object(scanner, "read_sensors", read),
+            mock.patch.object(cli.time, "sleep"),
+            self.assertLogs("scan2paperless", "INFO") as logs,
+        ):
+            code = cli.cmd_watch(config.Config(device="fujitsu:x"), None)
+        return code, "\n".join(logs.output)
+
+    def test_busy_scanner_is_not_gone(self):
+        busy = scanner.DeviceBusy("Device busy")
+        gone = scanner.NoScanner("Invalid argument")
+        idle = {"scan": False}
+        code, text = self.watch([gone, gone, busy, busy, busy, busy, idle, gone, gone, gone])
+        self.assertEqual(code, 0)
+        self.assertEqual(text.count("scanner gone"), 1)
+        self.assertIn("scanner gone (Invalid argument)", text)
 
 
 class RunScanTest(unittest.TestCase):
@@ -67,6 +101,7 @@ class RunScanTest(unittest.TestCase):
             require_mount=False,
             work_dir=root / "work",
             mode_file=root / "mode",
+            orientation=False,  # the pages are fakes; tests that want it turn it on
         )
         self.inks = []
         self.sizes = {}  # page name -> pixels; default a 76 mm portrait receipt
@@ -161,6 +196,78 @@ class RunScanTest(unittest.TestCase):
         self.sizes = {"page-0001.jpg": (900, 600)}
         self.assertEqual(self.scan([0.1, 0.0], "documents"), 1)
         self.assertFalse((self.cfg.consume / "receipts" / "check").exists())
+
+    def test_upside_down_receipts_are_turned(self):
+        self.cfg = config.Config(**{**vars(self.cfg), "orientation": True})
+        turned = []
+        readings = {
+            "page-0001.jpg": orient.Reading(187.9, 12.4),
+            "page-0003.jpg": orient.Reading(12.4, 187.9),
+            "page-0004.jpg": orient.Reading(100, 150),  # too close: as scanned
+        }
+        with (
+            mock.patch.object(orient, "available", return_value=True),
+            mock.patch.object(orient, "read", lambda paths: [readings[p.name] for p in paths]),
+            mock.patch.object(orient, "turn", lambda p: turned.append(p.name)),
+            self.assertLogs("scan2paperless", "INFO") as logs,
+        ):
+            self.assertEqual(self.scan([0.1, 0.0, 0.1, 0.1], "receipts"), 2)
+        self.assertEqual(turned, ["page-0003.jpg"])
+        text = "\n".join(logs.output)
+        self.assertIn("sheet 1 front: upright (skew +0.0°, score 0° 187.9, 180° 12.4)", text)
+        self.assertIn(
+            "sheet 2 front: upside down (skew +0.0°, score 0° 12.4, 180° 187.9): turned", text
+        )
+        self.assertIn("sheet 2 back: unsure, as scanned", text)
+
+    def test_orientation_skipped(self):
+        with (
+            mock.patch.object(orient, "read") as read,
+            self.assertLogs("scan2paperless", "INFO") as logs,
+        ):
+            self.scan([0.1, 0.0], "receipts")
+            self.assertIn("orientation check off", "\n".join(logs.output))
+            for pdf in (self.cfg.consume / "receipts").iterdir():
+                pdf.unlink()  # the next scan may get the same name in the same second
+            self.cfg = config.Config(**{**vars(self.cfg), "orientation": True})
+            with mock.patch.object(orient, "available", return_value=False):
+                self.assertEqual(self.scan([0.1, 0.0], "receipts"), 1)
+            self.assertIn("skipped: tesseract not found", "\n".join(logs.output))
+            self.assertEqual(self.scan([0.1, 0.0], "documents"), 1)  # not checked
+        read.assert_not_called()
+
+    def test_orientation_failure_delivers_as_scanned(self):
+        self.cfg = config.Config(**{**vars(self.cfg), "orientation": True})
+        with (
+            mock.patch.object(orient, "available", return_value=True),
+            mock.patch.object(orient, "read", side_effect=orient.OrientationError("boom")),
+            self.assertLogs("scan2paperless", "WARNING") as logs,
+        ):
+            self.assertEqual(self.scan([0.1, 0.0], "receipts"), 1)
+        self.assertIn("pages stay as scanned: boom", "\n".join(logs.output))
+
+    def test_keep_copies_every_side(self):
+        keep = Path(self.tmp.name) / "keep"
+        self.inks = [0.1, 0.0]
+
+        def run(cmd, **kwargs):
+            work = Path(cmd[-1].split("=", 1)[1]).parent
+            for i in (1, 2):
+                (work / f"page-{i:04d}.jpg").write_bytes(b"x")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with (
+            mock.patch.object(scanner.subprocess, "run", run),
+            mock.patch.object(deliver, "filesystem_of", return_value="ext4"),
+            self.assertLogs("scan2paperless", "WARNING") as logs,
+        ):
+            cli.run_scan(self.cfg, "fujitsu:x", "receipts", dry_run=True, keep=keep)
+        kept = sorted(keep.iterdir())
+        self.assertEqual([p.name.split("-", 3)[3] for p in kept], ["01-back.jpg", "01-front.jpg"])
+        self.assertEqual({p.stat().st_mode & 0o777 for p in kept}, {0o600})
+        self.assertEqual(keep.stat().st_mode & 0o777, 0o700)
+        self.assertIn("not in RAM", "\n".join(logs.output))
+        self.assertEqual(list(self.cfg.work_dir.iterdir()), [])
 
     def test_mode_default_and_garbage(self):
         self.assertEqual(cli.read_mode(self.cfg), "receipts")

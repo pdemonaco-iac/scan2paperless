@@ -12,7 +12,8 @@
 # Code style
 - Use conventional commit syntax for commit messages
 - Python 3.11+, standard library only at runtime except `img2pdf` and `Pillow`
-  (both Gentoo packages). No other runtime dependencies.
+  (both Gentoo packages). No other runtime dependencies; the `tesseract`
+  program is optional (orientation check skipped without it).
 - Don't write bytecode into the tree: run checks with `PYTHONDONTWRITEBYTECODE=1`.
 
 ## Build & Test Commands
@@ -59,6 +60,7 @@ document per sheet; documents mode one document per stack.
 - `scanner.py`: everything that runs `scanimage` (device lookup, sensor
   polling, batch scans).
 - `pages.py`: blank-side detection (Pillow) and grouping pages into documents.
+- `orient.py`: orientation check (tesseract at 0° and 180°), turning pages.
 - `deliver.py`: work directory checks (RAM only), PDF building (img2pdf) and
   atomic delivery into the consume folder.
 - `cli.py`: `watch`, `scan`, `mode` subcommands.
@@ -70,11 +72,11 @@ document per sheet; documents mode one document per stack.
 - No scan image is ever written to persistent storage: pages live in a
   work directory that must be on tmpfs (checked), and the service runs with
   `MemorySwapMax=0`. Only finished PDFs leave it, straight into the consume
-  folder.
+  folder. `scan --keep DIR` is the only other way images leave it.
 - Delivery is atomic: `<name>.pdf.part`, then rename. paperless ignores the
   `.part` extension.
 - A scan is all-or-nothing: on any error nothing is delivered and the user
-  rescans.
+  rescans. Exception: a failed orientation check only leaves pages as scanned.
 - The button is a one-shot event, cleared when read and expiring after a few
   seconds unread: poll about once a second.
 

@@ -23,10 +23,13 @@ class Config:
     page_height_mm: float = 876.0  # the iX500's maximum; with ald, long receipts fit
     poll_interval: float = 1.0
     double_feed: bool = True  # stop on overlapping sheets (ultrasonic)
+    deskew: bool = False  # the backend's deskew misjudges creased receipts
     # [pages]
     blank_threshold: float = 0.0005  # share of dark pixels below which a side is blank
     suspect_ink: float = 0.002  # a receipt fainter than this goes to check_dir
     suspect_length_mm: float = 40.0  # so does one shorter than this
+    orientation: bool = True  # turn upside-down receipts upright (tesseract)
+    orientation_ratio: float = 2.0  # turned score / upright score needed to turn a side
     # [paperless]
     consume: Path = Path("/mnt/paperless/consume")
     receipts_dir: str = "receipts"
@@ -82,9 +85,12 @@ def load(path: Path | None = None) -> Config:
             page_height_mm=float(sc.get("page_height_mm", d.page_height_mm)),
             poll_interval=float(sc.get("poll_interval", d.poll_interval)),
             double_feed=_bool(sc.get("double_feed"), d.double_feed),
+            deskew=_bool(sc.get("deskew"), d.deskew),
             blank_threshold=float(pg.get("blank_threshold", d.blank_threshold)),
             suspect_ink=float(pg.get("suspect_ink", d.suspect_ink)),
             suspect_length_mm=float(pg.get("suspect_length_mm", d.suspect_length_mm)),
+            orientation=_bool(pg.get("orientation"), d.orientation),
+            orientation_ratio=float(pg.get("orientation_ratio", d.orientation_ratio)),
             consume=Path(pl.get("consume", str(d.consume))),
             receipts_dir=pl.get("receipts_dir", d.receipts_dir).strip(),
             documents_dir=pl.get("documents_dir", d.documents_dir).strip(),
@@ -122,6 +128,8 @@ def _validate(cfg: Config, path: Path) -> None:
         raise ConfigError(f"{path}: blank_threshold must be between 0 and 1")
     if not 0 <= cfg.suspect_ink < 1 or cfg.suspect_length_mm < 0:
         raise ConfigError(f"{path}: suspect_ink must be in [0, 1), suspect_length_mm >= 0")
+    if cfg.orientation_ratio < 1:
+        raise ConfigError(f"{path}: orientation_ratio must be >= 1")
     if cfg.poll_interval <= 0:
         raise ConfigError(f"{path}: poll_interval must be positive")
     for name in ("receipts_dir", "documents_dir", "check_dir"):
