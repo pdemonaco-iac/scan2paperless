@@ -34,7 +34,9 @@ Press the scan button on a Fujitsu ScanSnap iX500 and the stack arrives in
    upside-down thermal receipts from upright ones.
 5. Each PDF is written as `<name>.pdf.part` and renamed, so paperless never
    reads a partial file. paperless does the OCR.
-6. The watcher exits when the scanner goes away.
+6. The watcher exits when the scanner goes away (off the USB bus). While
+   another process holds it, such as a manual `scan2paperless scan`, the
+   watcher waits.
 
 Nothing is delivered unless the consume folder is a mounted share. Scanned
 images never touch disk: the work directory must be tmpfs, and the service may

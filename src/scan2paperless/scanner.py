@@ -10,6 +10,8 @@ from scan2paperless.config import Config
 Runner = Callable[..., subprocess.CompletedProcess]
 
 SANE_STATUS_NO_DOCS = 7  # scanimage's exit status when the feeder is empty
+USB_IDS = {("04c5", "132b")}  # (idVendor, idProduct): the iX500, as in the udev rule
+USB_DEVICES = Path("/sys/bus/usb/devices")
 _BOOL_OPTION = re.compile(r"^\s*--([\w-]+)\[=\(yes\|no\)\]\s+\[(yes|no)\]")
 
 
@@ -22,7 +24,8 @@ class NoScanner(ScannerError):
 
 
 class DeviceBusy(ScannerError):
-    """Another process has the device open, such as a manual scan."""
+    """The scanner is attached but can't be read now: another process has it
+    open, such as a manual scan."""
 
 
 class ScanStopped(ScannerError):
@@ -58,17 +61,43 @@ def parse_sensors(text: str) -> dict[str, bool]:
     return found
 
 
-def read_sensors(device: str, run: Runner | None = None) -> dict[str, bool]:
-    """Read the sensors once. Reading clears the scan button's press."""
+def on_usb(root: Path = USB_DEVICES) -> bool:
+    """Whether a supported scanner is attached, by its USB IDs in sysfs."""
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        try:
+            ids = (
+                (entry / "idVendor").read_text().strip(),
+                (entry / "idProduct").read_text().strip(),
+            )
+        except OSError:
+            continue  # interfaces and hubs' ports have no IDs
+        if ids in USB_IDS:
+            return True
+    return False
+
+
+def read_sensors(
+    device: str, run: Runner | None = None, usb: Path = USB_DEVICES
+) -> dict[str, bool]:
+    """Read the sensors once. Reading clears the scan button's press.
+
+    A failed read while the scanner is still on the USB bus means it's busy:
+    the fujitsu backend reports a device another process holds as "Invalid
+    argument", the same as one that is gone, so its message can't tell."""
     proc = (run or subprocess.run)(
         ["scanimage", "-d", device, "-A"], capture_output=True, text=True, timeout=30
     )
     sensors = parse_sensors(proc.stdout)
-    if proc.returncode != 0 and "Device busy" in proc.stderr:
-        raise DeviceBusy(_last_line(proc.stderr))
-    if proc.returncode != 0 or "scan" not in sensors:
-        raise NoScanner(_last_line(proc.stderr) or f"can't read {device}")
-    return sensors
+    if proc.returncode == 0 and "scan" in sensors:
+        return sensors
+    reason = _last_line(proc.stderr) or f"can't read {device}"
+    if "Device busy" in proc.stderr or on_usb(usb):
+        raise DeviceBusy(reason)
+    raise NoScanner(reason)
 
 
 def scan_command(device: str, cfg: Config, work: Path) -> list[str]:
