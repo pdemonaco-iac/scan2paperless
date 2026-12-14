@@ -14,7 +14,30 @@ def done(stdout="", stderr="", code=0):
     return lambda *a, **k: subprocess.CompletedProcess(a[0], code, stdout, stderr)
 
 
+def usb_tree(root, *devices):
+    """A fake /sys/bus/usb/devices: a hub, an interface without IDs, and
+    devices given as (idVendor, idProduct)."""
+    root.mkdir()
+    for name, ids in [("1-2", ("05e3", "0610")), *[(f"2-{i}", d) for i, d in enumerate(devices)]]:
+        (root / name).mkdir()
+        (root / name / "idVendor").write_text(f"{ids[0]}\n")
+        (root / name / "idProduct").write_text(f"{ids[1]}\n")
+    (root / "2-0:1.0").mkdir()
+    return root
+
+
+INVALID = "scanimage: open of device fujitsu failed: Invalid argument"
+
+
 class SensorTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.attached = usb_tree(Path(self.tmp.name) / "on", ("04c5", "132b"))
+        self.detached = usb_tree(Path(self.tmp.name) / "off")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
     def test_parses_real_output(self):
         sensors = scanner.parse_sensors((DATA / "sensors-idle.txt").read_text())
         self.assertEqual(sensors["scan"], False)
@@ -27,18 +50,27 @@ class SensorTest(unittest.TestCase):
             .read_text()
             .replace("--scan[=(yes|no)] [no]", "--scan[=(yes|no)] [yes]")
         )
-        sensors = scanner.read_sensors(DEVICE, run=done(text))
+        sensors = scanner.read_sensors(DEVICE, run=done(text), usb=self.detached)
         self.assertTrue(sensors["scan"])
 
     def test_missing_scanner(self):
-        run = done("", "scanimage: open of device fujitsu:x failed: Invalid argument", 1)
         with self.assertRaisesRegex(scanner.NoScanner, "Invalid argument"):
-            scanner.read_sensors(DEVICE, run=run)
+            scanner.read_sensors(DEVICE, run=done("", INVALID, 1), usb=self.detached)
 
-    def test_busy_scanner(self):
-        run = done("", "scanimage: open of device fujitsu:x failed: Device busy", 1)
+    def test_held_scanner_is_busy(self):
+        # fujitsu reports a device another process holds as "Invalid argument"
+        with self.assertRaisesRegex(scanner.DeviceBusy, "Invalid argument"):
+            scanner.read_sensors(DEVICE, run=done("", INVALID, 1), usb=self.attached)
+
+    def test_busy_message(self):
+        busy = "scanimage: open of device fujitsu:x failed: Device busy"
         with self.assertRaises(scanner.DeviceBusy):
-            scanner.read_sensors(DEVICE, run=run)
+            scanner.read_sensors(DEVICE, run=done("", busy, 1), usb=self.detached)
+
+    def test_on_usb(self):
+        self.assertTrue(scanner.on_usb(self.attached))
+        self.assertFalse(scanner.on_usb(self.detached))
+        self.assertFalse(scanner.on_usb(Path(self.tmp.name) / "no-sysfs"))
 
     def test_find_device(self):
         run = done("v4l:/dev/video0\nfujitsu:ScanSnap iX500:1738633\n")
