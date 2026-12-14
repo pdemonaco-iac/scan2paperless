@@ -17,6 +17,8 @@ User=scan2paperless
 Group=scan2paperless
 SupplementaryGroups=scanner
 Restart=on-failure
+# SIGTERM (stop, restart) exits 128 + 15: a clean stop, not a failure
+SuccessExitStatus=143
 RestartSec=10
 
 # Scanned pages stay in RAM: the work directory is tmpfs and the service may
