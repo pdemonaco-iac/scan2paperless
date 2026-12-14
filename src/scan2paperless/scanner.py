@@ -21,6 +21,10 @@ class NoScanner(ScannerError):
     """The device is missing, or can't be opened."""
 
 
+class DeviceBusy(ScannerError):
+    """Another process has the device open, such as a manual scan."""
+
+
 class ScanStopped(ScannerError):
     """scanimage stopped partway, after a jam or a double feed.
 
@@ -60,6 +64,8 @@ def read_sensors(device: str, run: Runner | None = None) -> dict[str, bool]:
         ["scanimage", "-d", device, "-A"], capture_output=True, text=True, timeout=30
     )
     sensors = parse_sensors(proc.stdout)
+    if proc.returncode != 0 and "Device busy" in proc.stderr:
+        raise DeviceBusy(_last_line(proc.stderr))
     if proc.returncode != 0 or "scan" not in sensors:
         raise NoScanner(_last_line(proc.stderr) or f"can't read {device}")
     return sensors
@@ -81,7 +87,9 @@ def scan_command(device: str, cfg: Config, work: Path) -> list[str]:
         str(cfg.page_height_mm),
         "--ald=yes",  # automatic length detection: long receipts, short slips
         "--swcrop=yes",
-        "--swdeskew=yes",
+        # Software deskew takes a crease for the paper's edge and turns a
+        # straight receipt by tens of degrees, cutting it short or boxing it.
+        *(["--swdeskew=yes"] if cfg.deskew else []),
         *(
             # Ultrasonic double-feed check: overlapping receipts stop the scan
             # instead of coming out as one long page. Not by length: receipts

@@ -35,6 +35,11 @@ class SensorTest(unittest.TestCase):
         with self.assertRaisesRegex(scanner.NoScanner, "Invalid argument"):
             scanner.read_sensors(DEVICE, run=run)
 
+    def test_busy_scanner(self):
+        run = done("", "scanimage: open of device fujitsu:x failed: Device busy", 1)
+        with self.assertRaises(scanner.DeviceBusy):
+            scanner.read_sensors(DEVICE, run=run)
+
     def test_find_device(self):
         run = done("v4l:/dev/video0\nfujitsu:ScanSnap iX500:1738633\n")
         self.assertEqual(scanner.find_device(run=run), DEVICE)
@@ -64,6 +69,10 @@ class BatchTest(unittest.TestCase):
         cmd = scanner.scan_command(DEVICE, Config(), self.work)
         self.assertIn("ADF Duplex", cmd)
         self.assertIn("--ald=yes", cmd)
+        self.assertIn("--swcrop=yes", cmd)
+        self.assertNotIn("--swdeskew=yes", cmd)  # off by default
+        on = scanner.scan_command(DEVICE, Config(deskew=True), self.work)
+        self.assertIn("--swdeskew=yes", on)
         self.assertIn(f"--batch={self.work}/page-%04d.jpg", cmd)
         self.assertIn(
             "--format=png", scanner.scan_command(DEVICE, Config(color="Lineart"), self.work)

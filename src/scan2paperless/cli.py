@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from scan2paperless import __version__, deliver, pages, scanner
+from scan2paperless import __version__, deliver, orient, pages, scanner
 from scan2paperless.config import MODES, Config, ConfigError, load
 
 log = logging.getLogger("scan2paperless")
@@ -35,13 +35,53 @@ def write_mode(cfg: Config, mode: str) -> None:
     os.replace(tmp, cfg.mode_file)
 
 
-def run_scan(cfg: Config, device: str, mode: str, dry_run: bool = False) -> int:
-    """Scan the feeder and deliver one PDF per document. Returns the count."""
+def side_name(s: pages.Side) -> str:
+    return f"sheet {s.sheet} {'back' if s.back else 'front'}"
+
+
+def orient_receipts(cfg: Config, docs: list[list[pages.Side]], turn: bool) -> None:
+    """Turn each kept side that reads better upside down; log both scores."""
+    if not cfg.orientation:
+        log.info("orientation check off ([pages] orientation = no)")
+        return
+    if not orient.available():
+        log.warning("orientation check skipped: tesseract not found")
+        return
+    kept = [s for doc in docs for s in doc]
+    try:
+        readings = orient.read([s.path for s in kept])
+    except orient.OrientationError as err:
+        log.warning("orientation check failed, pages stay as scanned: %s", err)
+        return
+    for s, r in zip(kept, readings, strict=True):
+        scores = f"skew {r.skew:+.1f}°, score 0° {r.upright:.1f}, 180° {r.upside_down:.1f}"
+        if not r.turn(cfg.orientation_ratio):
+            verdict = "unsure, as scanned" if r.upside_down > r.upright else "upright"
+            log.info("%s: %s (%s)", side_name(s), verdict, scores)
+            continue
+        if turn:
+            orient.turn(s.path)
+        log.info("%s: upside down (%s)%s", side_name(s), scores, ": turned" if turn else "")
+
+
+def run_scan(
+    cfg: Config, device: str, mode: str, dry_run: bool = False, keep: Path | None = None
+) -> int:
+    """Scan the feeder and deliver one PDF per document. Returns the count.
+    keep: a folder that gets a copy of every side's image, for tuning."""
     root = cfg.work_root()
     deliver.check_work_root(root)
     dest = cfg.destination(mode)
     if not dry_run:
         deliver.check_destination(cfg, dest)  # before feeding paper
+    if keep:
+        keep.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if deliver.filesystem_of(keep) not in deliver.RAM_FILESYSTEMS:
+            log.warning(
+                "--keep: %s is not in RAM. The images are as sensitive as the paper: "
+                "keep them on encrypted storage and delete them when done",
+                keep,
+            )
 
     with tempfile.TemporaryDirectory(dir=root, prefix="scan-") as tmp:
         log.info("scanning in %s mode", mode)
@@ -64,11 +104,13 @@ def run_scan(cfg: Config, device: str, mode: str, dry_run: bool = False) -> int:
             )
             scanned = err.pages
         all_sides = pages.sides(scanned)
+        if keep:
+            copies = deliver.keep_copies(all_sides, keep)
+            log.info("kept %d image(s) in %s", len(copies), keep)
         for s in all_sides:
             log.info(
-                "sheet %d %s: ink %.4f%s",
-                s.sheet,
-                "back" if s.back else "front",
+                "%s: ink %.4f%s",
+                side_name(s),
                 s.ink,
                 " (blank)" if s.blank(cfg.blank_threshold) else "",
             )
@@ -84,6 +126,8 @@ def run_scan(cfg: Config, device: str, mode: str, dry_run: bool = False) -> int:
         for doc, why in zip(docs, checks, strict=True):
             if why:
                 log.warning("sheet %d looks like a bad scan: %s", doc[0].sheet, why)
+        if mode == "receipts" and docs:
+            orient_receipts(cfg, docs, turn=not dry_run)
         if dry_run:
             log.info("dry run: %d document(s) to %s, nothing delivered", len(docs), dest)
             return len(docs)
@@ -114,6 +158,12 @@ def cmd_watch(cfg: Config, args: argparse.Namespace) -> int:
         try:
             sensors = scanner.read_sensors(device)
             failures = 0
+        except scanner.DeviceBusy as err:
+            # A manual scan has it: the scanner is there, so this isn't a failure
+            log.debug("scanner busy: %s", err)
+            failures = 0
+            time.sleep(cfg.poll_interval)
+            continue
         except scanner.NoScanner as err:
             failures += 1
             if failures >= GONE_AFTER:
@@ -134,7 +184,8 @@ def cmd_watch(cfg: Config, args: argparse.Namespace) -> int:
 
 def cmd_scan(cfg: Config, args: argparse.Namespace) -> int:
     device = cfg.device or scanner.find_device()
-    count = run_scan(cfg, device, args.mode or read_mode(cfg), dry_run=args.dry_run)
+    mode = args.mode or read_mode(cfg)
+    count = run_scan(cfg, device, mode, dry_run=args.dry_run, keep=args.keep)
     return 0 if count or args.dry_run else 1
 
 
@@ -161,6 +212,12 @@ def parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="scan and report each side's ink, deliver nothing (for tuning blank_threshold)",
+    )
+    s.add_argument(
+        "--keep",
+        type=Path,
+        metavar="DIR",
+        help="copy each side's image to DIR (for tuning; the images are sensitive)",
     )
     s.set_defaults(func=cmd_scan)
 

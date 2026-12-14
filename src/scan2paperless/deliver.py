@@ -1,6 +1,7 @@
 """Work directory checks, PDF building and atomic delivery to the consume folder."""
 
 import os
+import shutil
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -69,6 +70,21 @@ def build_pdf(images: Sequence[Path], dpi: int) -> bytes:
 def file_names(count: int, now: float | None = None) -> list[str]:
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
     return [f"scan-{stamp}-{i:02d}.pdf" for i in range(1, count + 1)]
+
+
+def keep_copies(sides, dest: Path, now: float | None = None) -> list[Path]:
+    """Copy each side's image to dest, readable by the owner only, for tuning.
+    These are the scans themselves: as sensitive as the paper."""
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+    copies = []
+    for s in sides:
+        side = "back" if s.back else "front"
+        target = dest / f"scan-{stamp}-{s.sheet:02d}-{side}{s.path.suffix}"
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with open(s.path, "rb") as src, os.fdopen(fd, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        copies.append(target)
+    return copies
 
 
 def review_dir(path: Path) -> Path:
