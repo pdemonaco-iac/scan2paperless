@@ -21,7 +21,10 @@ Press the scan button on a Fujitsu ScanSnap iX500 and the stack arrives in
    - **receipts** mode (default): one PDF per sheet, into `consume/receipts/`
      (paperless tags them `receipts`);
    - **documents** mode: one PDF for the whole stack, into `consume/`. By
-     default it lasts one stack, then the mode returns to receipts.
+     default it lasts one stack, then the mode returns to receipts;
+   - **checks** mode (bank checks): one PDF per sheet, into
+     `consume/bank/checks/`, which must exist. It also lasts one stack by
+     default. The bad-scan and orientation checks below are for receipts only.
 
    A receipt that looks like a bad scan goes to `consume/receipts/check/`
    instead, so paperless tags it `check` for review: one that's faint (a
@@ -41,8 +44,9 @@ images never touch disk: the work directory must be tmpfs, and the service may
 not swap.
 
 When a scan stops part way (a jam or a double feed), the journal shows
-scanimage's full output. In receipts mode the complete sheets before the stop
-are delivered, and the log names the sheet to rescan from. In documents mode
+scanimage's full output. In receipts and checks modes the complete sheets
+before the stop are delivered, and the log names the sheet to rescan from;
+checks mode stays for the rescan. In documents mode
 nothing is delivered and the mode stays, so rescan the whole stack.
 
 ### Feeding
@@ -87,6 +91,7 @@ SupplementaryGroups=paperless
 ```sh
 scan2paperless mode               # show the mode
 scan2paperless mode documents     # next stack: one document
+scan2paperless mode checks        # next stack: bank checks, one document each
 scan2paperless scan               # scan the feeder now, without the button
 scan2paperless scan --dry-run     # scan, report each side's ink, deliver nothing
 scan2paperless scan --dry-run --keep DIR  # also copy each side's image to DIR
@@ -104,6 +109,8 @@ lists them all with their defaults. The ones most likely to change:
 |---|---|---|
 | `[paperless] consume` | `/mnt/paperless/consume` | paperless's consume folder |
 | `[paperless] receipts_dir` | `receipts` | Subfolder for receipts mode; it becomes a tag |
+| `[paperless] bank_checks_dir` | `bank/checks` | Subfolder for checks mode |
+| `[state] checks_once` | `yes` | Checks mode lasts one stack; `no`: until changed |
 | `[pages] blank_threshold` | `0.0005` | Share of dark pixels below which a side is blank |
 | `[pages] suspect_ink` | `0.002` | A receipt fainter than this goes to `check_dir` |
 | `[pages] suspect_length_mm` | `40` | So does one shorter than this |

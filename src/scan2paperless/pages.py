@@ -72,8 +72,8 @@ def suspect(doc: list[Side], resolution: int, min_ink: float, min_length_mm: flo
 
 
 def documents(all_sides: list[Side], mode: str, threshold: float) -> list[list[Side]]:
-    """Group the non-blank sides: one document per sheet in receipts mode, one
-    for the whole stack in documents mode. Sheets with no ink are dropped."""
+    """Group the non-blank sides: one document for the whole stack in
+    documents mode, one per sheet in the others. Sheets with no ink are dropped."""
     kept = [s for s in all_sides if not s.blank(threshold)]
     if mode == "documents":
         return [kept] if kept else []
