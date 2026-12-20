@@ -37,6 +37,7 @@ class ConfigTest(unittest.TestCase):
         self.assertFalse(cfg.deskew)
         self.assertEqual(cfg.destination("receipts"), Path("/x/receipts"))
         self.assertEqual(cfg.destination("documents"), Path("/x"))
+        self.assertEqual(cfg.destination("checks"), Path("/x/bank/checks"))
         self.assertEqual(cfg.file_mode, 0o644)
         self.assertFalse(cfg.documents_once)
 
@@ -45,6 +46,7 @@ class ConfigTest(unittest.TestCase):
             "[scanner]\ncolor = Sepia\n",
             "[paperless]\nreceipts_dir = ../x\n",
             "[paperless]\ncheck_dir = /x\n",
+            "[paperless]\nbank_checks_dir = ../x\n",
             "[pages]\nsuspect_ink = -1\n",
             "[pages]\nblank_threshold = 2\n",
             "[pages]\norientation_ratio = 0.5\n",
@@ -148,6 +150,35 @@ class RunScanTest(unittest.TestCase):
         self.assertEqual(self.scan([0.1, 0.0, 0.1, 0.0], "documents"), 1)
         self.assertEqual(len([p for p in self.cfg.consume.iterdir() if p.is_file()]), 1)
         self.assertEqual(cli.read_mode(self.cfg), "receipts")
+
+    def test_checks(self):
+        checks = self.cfg.consume / "bank" / "checks"
+        checks.mkdir(parents=True)
+        self.cfg = config.Config(**{**vars(self.cfg), "orientation": True})
+        self.sizes = {"page-0001.jpg": (1800, 825)}  # wider than tall is normal
+        cli.write_mode(self.cfg, "checks")
+        with mock.patch.object(orient, "read") as read:
+            self.assertEqual(self.scan([0.1, 0.0, 0.1, 0.1], "checks"), 2)
+        read.assert_not_called()
+        self.assertEqual(
+            [p.read_bytes() for p in sorted(checks.iterdir())],
+            [b"%PDF page-0001.jpg", b"%PDF page-0003.jpg page-0004.jpg"],
+        )
+        self.assertEqual(list((self.cfg.consume / "receipts").iterdir()), [])
+        self.assertEqual(cli.read_mode(self.cfg), "receipts")
+
+    def test_checks_mode_kept(self):
+        checks = self.cfg.consume / "bank" / "checks"
+        checks.mkdir(parents=True)
+        cli.write_mode(self.cfg, "checks")
+        with self.assertLogs("scan2paperless", "WARNING"):
+            self.assertEqual(self.scan([0.1, 0.0, 0.1], "checks", 6, "Batch terminated"), 1)
+        self.assertEqual(cli.read_mode(self.cfg), "checks")  # for the rescan
+        for pdf in checks.iterdir():
+            pdf.unlink()  # the next scan may get the same name in the same second
+        self.cfg = config.Config(**{**vars(self.cfg), "checks_once": False})
+        self.assertEqual(self.scan([0.1, 0.0], "checks"), 1)
+        self.assertEqual(cli.read_mode(self.cfg), "checks")
 
     def test_stop_delivers_complete_sheets(self):
         # double feed on sheet 3: its front finished, its back didn't

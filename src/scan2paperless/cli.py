@@ -85,15 +85,17 @@ def run_scan(
 
     with tempfile.TemporaryDirectory(dir=root, prefix="scan-") as tmp:
         log.info("scanning in %s mode", mode)
+        stopped = False
         try:
             scanned = scanner.scan_batch(device, cfg, Path(tmp))
         except scanner.ScanStopped as err:
             for line in err.detail.splitlines():
                 log.warning("scanimage: %s", line)
-            # Receipts are one per sheet, so the finished ones stand alone; a
-            # document missing its later pages would be filed incomplete.
-            if mode != "receipts" or not err.pages:
+            # Receipts and checks are one per sheet, so the finished ones stand
+            # alone; a document missing its later pages would be filed incomplete.
+            if mode == "documents" or not err.pages:
                 raise
+            stopped = True
             sheets = len(err.pages) // 2
             log.error(
                 "scan stopped after %d complete sheet(s): %s. Delivering those; "
@@ -140,7 +142,10 @@ def run_scan(
         target = deliver.review_dir(dest / cfg.check_dir) if why and cfg.check_dir else dest
         path = deliver.write_atomic(target, name, data, cfg.file_mode)
         log.info("delivered %s%s", path, " for review" if why else "")
-    if mode == "documents" and cfg.documents_once and cfg.default_mode != "documents":
+    once = {"documents": cfg.documents_once, "checks": cfg.checks_once}.get(mode, False)
+    if once and stopped:
+        log.info("mode stays %s for the rescan", mode)
+    elif once and cfg.default_mode != mode:
         write_mode(cfg, cfg.default_mode)
         log.info("mode reset to %s", cfg.default_mode)
     return len(pdfs)

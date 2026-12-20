@@ -50,8 +50,8 @@ Design and usage: `README.md`. Read it before adding code.
 ### Purpose
 
 Turn a press of a Fujitsu ScanSnap iX500's scan button into PDFs in a
-paperless-ngx consume folder, with no other action. Receipts mode makes one
-document per sheet; documents mode one document per stack.
+paperless-ngx consume folder, with no other action. Receipts and checks
+modes make one document per sheet; documents mode one document per stack.
 
 ### Module Structure
 

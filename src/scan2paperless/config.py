@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_PATH = Path("/etc/scan2paperless.conf")
-MODES = ("receipts", "documents")
+MODES = ("receipts", "documents", "checks")
 COLOR_MODES = ("Color", "Gray", "Lineart")
 
 
@@ -34,6 +34,7 @@ class Config:
     consume: Path = Path("/mnt/paperless/consume")
     receipts_dir: str = "receipts"
     documents_dir: str = ""  # the consume folder itself: paperless's inbox
+    bank_checks_dir: str = "bank/checks"  # checks mode; not check_dir, the review folder
     check_dir: str = "check"  # under receipts_dir: suspect receipts, tagged for review
     require_mount: bool = True
     file_mode: int = 0o640
@@ -41,10 +42,15 @@ class Config:
     mode_file: Path = Path("/var/lib/scan2paperless/mode")
     default_mode: str = "receipts"
     documents_once: bool = True  # documents mode lasts one stack
+    checks_once: bool = True  # so does checks mode
     work_dir: Path | None = None  # default: $RUNTIME_DIRECTORY, then $XDG_RUNTIME_DIR
 
     def destination(self, mode: str) -> Path:
-        sub = self.receipts_dir if mode == "receipts" else self.documents_dir
+        sub = {
+            "receipts": self.receipts_dir,
+            "documents": self.documents_dir,
+            "checks": self.bank_checks_dir,
+        }[mode]
         return self.consume / sub if sub else self.consume
 
     def work_root(self) -> Path:
@@ -94,12 +100,14 @@ def load(path: Path | None = None) -> Config:
             consume=Path(pl.get("consume", str(d.consume))),
             receipts_dir=pl.get("receipts_dir", d.receipts_dir).strip(),
             documents_dir=pl.get("documents_dir", d.documents_dir).strip(),
+            bank_checks_dir=pl.get("bank_checks_dir", d.bank_checks_dir).strip(),
             check_dir=pl.get("check_dir", d.check_dir).strip(),
             require_mount=_bool(pl.get("require_mount"), d.require_mount),
             file_mode=int(pl.get("file_mode", oct(d.file_mode)), 8),
             mode_file=Path(st.get("mode_file", str(d.mode_file))),
             default_mode=st.get("default_mode", d.default_mode).strip(),
             documents_once=_bool(st.get("documents_once"), d.documents_once),
+            checks_once=_bool(st.get("checks_once"), d.checks_once),
             work_dir=Path(st["work_dir"]) if st.get("work_dir", "").strip() else None,
         )
     except ValueError as err:
@@ -132,7 +140,7 @@ def _validate(cfg: Config, path: Path) -> None:
         raise ConfigError(f"{path}: orientation_ratio must be >= 1")
     if cfg.poll_interval <= 0:
         raise ConfigError(f"{path}: poll_interval must be positive")
-    for name in ("receipts_dir", "documents_dir", "check_dir"):
+    for name in ("receipts_dir", "documents_dir", "bank_checks_dir", "check_dir"):
         sub = getattr(cfg, name)
         if sub and (Path(sub).is_absolute() or ".." in Path(sub).parts):
             raise ConfigError(f"{path}: {name} must be relative to consume")
